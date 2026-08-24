@@ -1,0 +1,1 @@
+savedcmd_msg_gt.ko := ld -r -m elf_x86_64 -z noexecstack --no-warn-rwx-segments --build-id=sha1  -T /home/hyj/Desktop/PoC/kaslr/kernel-build/linux-7.0.9/scripts/module.lds -o msg_gt.ko msg_gt.o msg_gt.mod.o .module-common.o
