@@ -1,19 +1,24 @@
-// msg_gt.c — ground-truth(정답) 오라클 for the msg_msg leak PoCs.
+// msg_gt.c — ground-truth oracle for the msg_msg leak PoCs.
 //
-// [역할] leak 도구가 누출한 주소가 맞는지 "채점"하기 위한 정답 제공기.
-//        공격 일부가 아님(공격자는 못 씀) — 검증 전용. root + 이 모듈 필요.
+// [Role] Provides the ground truth used to "grade" whether the address
+//        leaked by a leak tool is correct. Not part of the attack itself
+//        (an attacker can't use it) — verification only. Requires root +
+//        this module.
 //
-// [원리] msgsnd()가 호출하는 load_msg()(=msg_msg를 kmalloc하는 커널 함수)에
-//        kretprobe를 걸어, 반환값(=새 msg_msg의 커널 VA)을 가로챔. 그 값이 바로
-//        user-space leak이 알아맞히려는 주소.
+// [How it works] Hooks a kretprobe on load_msg() — the kernel function that
+//        msgsnd() calls to kmalloc a msg_msg — and intercepts its return
+//        value (= the kernel VA of the new msg_msg). That value is exactly
+//        the address the user-space leak is trying to guess.
 //
-// [유저 인터페이스] /sys/module/msg_gt/parameters/last_addr
-//        가장 최근에 할당된(payload==target_len) msg_msg의 커널 VA를 노출.
-//        leak 도구가 victim을 msgsnd한 직후 이 파일을 읽어 정답(K0)을 stash →
-//        맨 끝에 leak 결과와 대조. (dmesg 로그도 처음 max_log개까지 찍음.)
+// [User interface] /sys/module/msg_gt/parameters/last_addr
+//        Exposes the kernel VA of the most recently allocated msg_msg
+//        (payload==target_len). The leak tool reads this file right after
+//        msgsnd'ing the victim to stash the ground truth (K0) →
+//        compared against the leak result at the very end. (Also prints to
+//        dmesg for up to the first max_log entries.)
 //
 // Build:  make    Load:  sudo insmod msg_gt.ko [target_len=96]
-// last_addr 읽기:  cat /sys/module/msg_gt/parameters/last_addr
+// Read last_addr:  cat /sys/module/msg_gt/parameters/last_addr
 
 #include <linux/module.h>
 #include <linux/kernel.h>

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-# plot_min.py — bitflip3 스윕 로그를 조합별 개별 PNG로 (MIN latency plot).
-#   로그 컬럼: bit  min  median  mean  n   → min = col2(t[1])
-#   실행: python3 plot_min.py [suffix]      예) python3 plot_min.py cstate
-#   입력: {A}-{B}[_suffix].log              출력: single_min_A{A}_B{B}[_suffix].png
+# plot_min.py — render bitflip3 sweep logs as a per-combo PNG (MIN latency plot).
+#   Log columns: bit  min  median  mean  n   → min = col2(t[1])
+#   Run:   python3 plot_min.py [suffix]      e.g. python3 plot_min.py cstate
+#   Input: {A}-{B}[_suffix].log              Output: single_min_A{A}_B{B}[_suffix].png
 import os, sys
 import matplotlib; matplotlib.use("Agg")
 import matplotlib.pyplot as plt
@@ -38,10 +38,10 @@ for a in SIZES:
             print("MISSING", a, b); continue
         fig, ax = plt.subplots(figsize=(7, 5.2))
         ax.plot(bb, vv, color=COL[b], lw=1.8, marker="o", ms=5)
-        # hit floor = 데이터 자체의 최소(=de-alias/hit 바닥)를 점선으로
+        # hit floor = the minimum of the data itself (the de-alias/hit floor), drawn as a dashed line
         floor = min(vv)
         ax.axhline(floor, color="k", lw=1.0, ls="--")
-        # ylim: 바닥~p90 로 (극단 spike는 클립)
+        # ylim: floor to p90 (clip extreme spikes)
         s = sorted(vv)
         hi = s[int(len(s) * 0.9)] + 5
         ax.set_ylim(floor - 3, max(hi, floor + 15))
