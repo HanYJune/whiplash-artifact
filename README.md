@@ -6,7 +6,7 @@ processors. Whiplash detects accesses to individual 4KB regions within
 2MB-mapped kernel memory, overcoming the page-size resolution limit and
 eviction-set noise that bound prior TLB attacks.
 
-Evaluated on an **Intel Core Ultra 7 265K** (Arrow Lake, Lion Cove P-core).
+Evaluated on an **Intel Core Ultra 7 265K** (Arrow Lake, Lion Cove P-core) Linux 7.0.9.
 Several timing thresholds in this code are hardcoded for that CPU — see each
 subdirectory's README for what to re-tune on a different machine.
 
