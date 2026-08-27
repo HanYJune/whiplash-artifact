@@ -1,0 +1,16 @@
+# Bundle A (network activity detection): playwright + matplotlib + numpy
+# Bundle B (WF collection + training): adds torch + scikit-learn
+#
+#   python3 -m venv .venv && . .venv/bin/activate
+#   pip install -r requirements.txt && playwright install chromium
+
+# --- collection (both bundles) ---
+playwright==1.60.0
+numpy==2.4.6
+
+# --- figure (Bundle A) ---
+matplotlib==3.10.9
+
+# --- training (Bundle B only; omit if you are not running ml/bf_torch.py) ---
+torch>=2.4
+scikit-learn>=1.5

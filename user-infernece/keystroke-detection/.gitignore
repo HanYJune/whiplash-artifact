@@ -1,0 +1,15 @@
+key_stroke_probe
+kbd_log
+__pycache__/
+*.pyc
+.venv/
+out/*
+!out/.gitkeep
+*.png
+src/pgsize/*.ko
+src/pgsize/*.o
+src/pgsize/*.mod*
+src/pgsize/.*.cmd
+src/pgsize/*.mod.c
+src/pgsize/Module.symvers
+src/pgsize/modules.order

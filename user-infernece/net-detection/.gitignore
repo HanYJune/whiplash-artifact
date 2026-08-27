@@ -1,0 +1,17 @@
+net_probe
+tlb_probe
+__pycache__/
+*.pyc
+.venv/
+out/*
+!out/.gitkeep
+captures/
+*.npz
+*.png
+src/pgsize/*.ko
+src/pgsize/*.o
+src/pgsize/*.mod*
+src/pgsize/.*.cmd
+src/pgsize/*.mod.c
+src/pgsize/Module.symvers
+src/pgsize/modules.order
