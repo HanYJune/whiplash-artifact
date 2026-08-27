@@ -34,33 +34,7 @@ typedef struct {
     int32_t diff;
 } scan_result_t;
 
-/*
- * harness.c -- accuracy harness for the differential KASLR scan (main_diff).
- *
- * One invocation performs one fresh scan per trial. Repeat this binary from an
- * external shell script when an M-run consensus is wanted.
- *
- * CONSENSUS MEMBERS ARE FRESH EXEC'd PROCESSES, not repeated scans in one
- * process. This matters: within a single process the user-space (stack/ASLR)
- * layout is fixed, so a candidate that happens to alias one of the process's
- * own pages fires as a CONSISTENT false positive across repeated in-process
- * scans and survives in-process consensus. A fresh exec re-randomizes that
- * layout, so such self-collision FPs are uncorrelated across runs and are
- * removed by cross-process consensus -- matching how a real attacker (who just
- * re-runs the tool) would operate.
- *
- * Architecture:
- *   worker mode : one process = one differential scan -> writes scan_result[2048]
- *                 into a shared mmap slot, exits. (fresh ASLR each time)
- *   parent mode : for each of N trials, fork+exec one worker and aggregate the
- *                 candidate hit counts. The final candidate and ground truth
- *                 are printed to stdout.
- *
- * No per-candidate latency log is emitted by this binary.
- *
- * parent: <offset_hex> [N_trials]
- * worker: w <core> <offset_hex> <target_nr> <ni_nr> <slot> <shm_path>
- */
+
 
 static inline __attribute__((always_inline)) uint64_t timed_load(volatile void *ptr)
 {

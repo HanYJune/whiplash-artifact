@@ -1,21 +1,7 @@
-// leak_fulladdr.c — msg_msg kernel-address leak PoC, **fully BLIND version** (honest end-to-end measurement)
+// leak_fulladdr.c — msg_msg kernel-address leak PoC, 
 //
-// [Difference from the original — why this version is needed]
-//   The original leak_msg_address.c confirmed MASSAGE success with GT (fill_fresh_page's
-//   `same==32 && msg0 && msg1` check) and retried on failure (run_massage loop), so it only
-//   advanced to LEAK on a GT-verified perfect page. As a result the reported accuracy was
-//     P(leak success | GT-verified perfect massage)
-//   a conditional value that, by filtering out massage failures with GT-gating that a real
-//   attacker cannot do, was inflated. This version removes that gating/retry to measure true end-to-end.
-//
-// [BLIND principle]
-//   - MASSAGE: once a fresh page is grabbed via spike (msgsnd timing = SLUBStick, blind signal),
-//     fill 32 objects and **advance to LEAK unconditionally without GT check**. No GT-based retry.
-//   - GT is used only for (a) final scoring (does the leaked page == msg0's actual page?), and
-//     (b) diagnostic logging (was the massage actually clean?). **GT is NOT used to decide whether to advance.**
-//   - Therefore if the blind massage was dirty, LEAK proceeds anyway and is usually scored as a failure
-//     → this is the failure the original hid, and it is reflected in the honest success rate.
-//
+
+
 // [Stages]
 //  1. MASSAGE(blind): first spike → fill 32 → advance unconditionally. clean/dirty is log-only.
 //  2. LEAK(blind)   : intersection of 2 slot A/B scans [(q0-C),(q1-C)] = msg slot.
