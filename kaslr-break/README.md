@@ -3,6 +3,10 @@
 Timing side-channel harness that guesses the KASLR slide and checks it
 against the real `jiffies` address read from `/proc/kallsyms`.
 
+## Paper
+
+Whiplash, §5.2 "Full KASLR Break".
+
 ## Requirements
 
 - Root (or `kernel.kptr_restrict=0`) — needed to read the real address from `/proc/kallsyms`.
