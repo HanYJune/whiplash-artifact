@@ -69,6 +69,35 @@ a different sustained frequency) needs its own values:
 
 - Root — for `insmod`, hugepage allocation, and reading kernel logs.
 - Kernel headers matching the running kernel, to build `gt/msg_gt.ko`.
+- For full address leak, the DPM base address is needed. In a LASS-disabled
+  environment, you can recover it with a prefetch side-channel attack. If DPM base address is not given, then the code leaks only partial address VA[31:0]
+  (Gruss et al., "Prefetch Side-Channel Attacks: Bypassing SMAP and Kernel
+  ASLR", CCS 2016 — https://doi.org/10.1145/2976749.2978356).
+
+## Stages / output
+
+Each run prints one `RESULT` line:
+
+```
+RESULT pagesize=<2M|4K|1G> stage=<0|1|2|3> leaked=0x.. gt=0x.. [MATCH|MISMATCH|DPM base=???]
+```
+
+The `stage` field is how far the pipeline got before diverging from ground truth:
+
+- **stage 0** — MASSAGE failed (no fresh-slab spike found).
+- **stage 1** — 2MB-slot locate failed: leaked `VA[31:21]`  is wrong.
+- **stage 2** — 4KB sub-page locate failed: `VA[20:12]` (phase2 sub-page scan)
+  is wrong.
+- **stage 3** — `VA[31:12]` leaked correctly. Then:
+  - **with** a DPM base given → the band leak (TLB hit/miss over the 16 possible
+    4GB bands) recovers `VA[35:32]` and reconstructs the full address; the line
+    ends with `MATCH` or `MISMATCH` vs GT.
+  - **without** a base → only the partial `VA[31:12]` is reported and the line
+    ends with `DPM base=???` (upper bits unknown).
+
+`leaked` is the recovered address, `gt` is the ground-truth address read from
+`msg_gt`. Reaching stage 3 = way-predictor `VA[31:12]` leak succeeded; a
+full-address `MATCH` additionally requires the correct DPM base.
 
 ## Build
 
@@ -79,11 +108,17 @@ make            # builds leak_fulladdr + gt/msg_gt.ko
 ## Run
 
 ```bash
-sudo bash setup.sh                              # loads msg_gt.ko, allocates hugepages
-./leak_fulladdr <core> <dpm_base_hex> [rounds]
-# e.g. ./leak_fulladdr 5 0xffff888000000000
+sudo bash setup.sh                         # loads msg_gt.ko, allocates hugepages
+./leak_fulladdr <core> [base_hex] [rounds]
+# VA[31:12] only (no base):    ./leak_fulladdr 5
+# full address (base known):   ./leak_fulladdr 5 0xffff888000000000
+
+bash run_bench_fulladdr.sh 100 5           # accuracy over 100 runs (optional base as 3rd arg)
 ```
 
-`dpm_base_hex` only labels the leaked VA[47:32] bits for output — it is not
-required by the leak primitive itself. `rounds` defaults to 1500 if omitted.
-Set `VERBOSE=1` for detailed per-stage logging.
+`base_hex` is the DPM base (`page_offset_base`). If given, it is used to run the
+band leak and reconstruct the full address (compared against GT as
+`MATCH`/`MISMATCH`); if omitted, only `VA[31:12]` is leaked and the upper bits
+print as `DPM base=???`. With KASLR enabled the base is randomized and must be
+recovered separately (see Requirements). `rounds` defaults to 1500. Set
+`VERBOSE=1` for detailed per-stage logging.
