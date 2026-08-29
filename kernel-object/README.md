@@ -113,7 +113,6 @@ sudo bash setup.sh                         # loads msg_gt.ko, allocates hugepage
 # VA[31:12] only (no base):    ./leak_fulladdr 5
 # full address (base known):   ./leak_fulladdr 5 0xffff888000000000
 
-bash run_bench_fulladdr.sh 100 5           # accuracy over 100 runs (optional base as 3rd arg)
 ```
 
 `base_hex` is the DPM base (`page_offset_base`). If given, it is used to run the
