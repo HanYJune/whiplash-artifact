@@ -44,7 +44,7 @@ Two latency thresholds in `leak_fulladdr.c` are hardcoded and CPU-specific
   clean (see the comment above `BAND_LO_ABS`).
 - **Collision threshold** — `POSITIVE_THRESHOLD` (4.0 cycles) in
   `find_candidates()`. This is the minimum median reload-latency gap that
-  counts as a way-predictor/TLB collision when scanning the 2048 candidate
+  counts as a collision when scanning the 2048 candidate
   2MB slots — the same underlying signal characterized in `../rev`.
 
 Both are raw TSC-cycle magnitudes tied to this specific CPU's memory-allocator
@@ -64,6 +64,25 @@ a different sustained frequency) needs its own values:
 2. Re-run the `rev/` bit-flip sweep (or watch `d0`/`d1` in `VERBOSE=1` mode)
    to find the real collision-vs-no-collision gap, and set
    `POSITIVE_THRESHOLD` safely above the no-collision noise floor.
+
+### Stages with no threshold
+
+The two locate stages after phase1 pick a **winner by rank** instead of comparing
+against a fixed cycle count, so neither has a CPU-specific constant to tune.
+
+- **phase2 sub-page locate** (`locate_subpage()` → `VA[20:12]`) — take the median
+  of the 512 sub-page deltas, then pick `argmax |d[s] - median|`. Absolute
+  deviation, because the polarity flips with the target's page size: a 2MB-mapped
+  target makes every sub-page collide and only the true page read *low*
+  (`argmin`); a 4KB/1GB target collides nowhere and only the true page spikes
+  (`argmax`).
+- **upper_bit_leak** (`upper_bit_leak()` → `VA[35:32]`) — `prefetcht0` timing for
+  each of the 16 candidate 4GB bands, then pick `argmin` over the 16 medians.
+  There is no accept/reject cut, so a wrong pick surfaces as `MISMATCH` rather
+  than as a failure to decide.
+
+The only microarchitecture-specific value here is `UBL_NEV` (24), the THP
+eviction-set size needed to evict one 2MB TLB set.
 
 ## Requirements
 
@@ -89,9 +108,9 @@ The `stage` field is how far the pipeline got before diverging from ground truth
 - **stage 2** — 4KB sub-page locate failed: `VA[20:12]` (phase2 sub-page scan)
   is wrong.
 - **stage 3** — `VA[31:12]` leaked correctly. Then:
-  - **with** a DPM base given → the band leak (TLB hit/miss over the 16 possible
-    4GB bands) recovers `VA[35:32]` and reconstructs the full address; the line
-    ends with `MATCH` or `MISMATCH` vs GT.
+  - **with** a DPM base given → `upper_bit_leak()` (TLB hit/miss over the 16
+    possible 4GB bands) recovers `VA[35:32]` and reconstructs the full address;
+    the line ends with `MATCH` or `MISMATCH` vs GT.
   - **without** a base → only the partial `VA[31:12]` is reported and the line
     ends with `DPM base=???` (upper bits unknown).
 
@@ -115,8 +134,8 @@ sudo bash setup.sh                         # loads msg_gt.ko, allocates hugepage
 
 ```
 
-`base_hex` is the DPM base (`page_offset_base`). If given, it is used to run the
-band leak and reconstruct the full address (compared against GT as
+`base_hex` is the DPM base (`page_offset_base`). If given, it is used to run
+`upper_bit_leak()` and reconstruct the full address (compared against GT as
 `MATCH`/`MISMATCH`); if omitted, only `VA[31:12]` is leaked and the upper bits
 print as `DPM base=???`. With KASLR enabled the base is randomized and must be
 recovered separately (see Requirements). `rounds` defaults to 1500. Set
