@@ -30,8 +30,13 @@
 #                     TUNIT(s|ms|cyc) -- cyc takes the TSC rate from the probe's
 #                     own [calib] line, so it needs no extra input
 #      figure detail: LO/HI(7/18 cyc band above each slot's p10) NEED(3 of 4)
-#                     MASK(1|0; 1 = blank the fitted 300Hz tick phase. Leave it
-#                     ON; the band above was selected with it on)
+#                     MASK(1|0; 1 = blank the fitted tick phase, searched around
+#                     a HARDCODED 300Hz (plot_keydrown.py --mask-hz) -- this is
+#                     this artifact's own host's timer-interrupt rate (CONFIG_HZ),
+#                     NOT a universal constant: on another machine, check its
+#                     CONFIG_HZ / /proc/interrupts LOC: rate and pass --mask-hz
+#                     accordingly (see README). Leave MASK ON; the band above
+#                     was selected with it on)
 #                     KEYPOS(inside|above) FS(20) BANDMIN(10 ms)
 set -euo pipefail
 cd "$(dirname "$0")"

@@ -31,8 +31,21 @@ discovered at run time, not hardcoded).
 No `isolcpus`, `nohz_full`, `rcu_nocbs`, or `irqaffinity`. The attack core keeps
 its scheduler tick, is load-balanced onto like any other core, and shares
 interrupt service with the rest of the system. Traces contain that noise by
-design — visibly so: a 300 Hz periodic interferer shows up in the detections and
-is handled explicitly (see the detector below), not engineered away.
+design — visibly so: a periodic interferer shows up in the detections and is
+handled explicitly (see the detector below), not engineered away.
+
+This is the core's local timer interrupt — the scheduler tick that
+`nohz_full`/`isolcpus` would otherwise suppress. Its rate is the kernel's
+`CONFIG_HZ` (commonly 100/250/300/1000), which is a **per-machine build-time
+setting, not a constant** — a different kernel means a different tick rate.
+
+**The tick rate is hardcoded to 300 Hz in this codebase** (`hz0`/`--mask-hz`
+default in `python/plot_keydrown.py`, matching this artifact's own host). On
+any other machine, check that machine's actual rate — `grep CONFIG_HZ
+/boot/config-$(uname -r)`, or watch the `LOC:` row for the attack core in
+`/proc/interrupts` over a few seconds *while it's kept busy* (NO_HZ throttles
+it toward zero at idle, so an idle read proves nothing) — and pass that value
+via `--mask-hz` instead of relying on the default.
 
 The **one** thing that is arranged is keyboard IRQ pinning: `lib/pin_kbd_core.sh`
 pins the USB keyboard hardirq to the attack core. This is not a noise-reduction

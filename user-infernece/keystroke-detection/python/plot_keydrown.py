@@ -82,6 +82,14 @@ def fit_tick(det, span, hz0=300.0, frac=0.02, ftol_span=0.06):
     The frequency is fitted rather than assumed, which costs nothing and
     self-certifies the assumption.
 
+    hz0 is HARDCODED to 300 (this artifact's own host's timer-interrupt rate,
+    i.e. its kernel's CONFIG_HZ). CONFIG_HZ is a per-machine build setting
+    (100/250/300/1000 are all common), not a universal constant, and
+    ftol_span=0.06 only searches +-0.06 Hz around hz0 -- so on a different
+    machine this default is wrong and must be replaced with that machine's
+    own tick rate (check CONFIG_HZ or /proc/interrupts' LOC: row, see README),
+    passed in via hz0/--mask-hz.
+
     Returns (freq, lo, hi, fold, frac) -- phase window [lo,hi) in cycles, the
     peak/uniform fold strength, and the fraction of the period masked.
     """
@@ -289,7 +297,14 @@ def main():
                          "mask would then differ from the reported one. At 2MB "
                          "granularity this IS the detector, not a refinement -- unmasked "
                          "F1 0.175 vs masked 0.829 -- and the band was chosen with it on")
-    ap.add_argument("--mask-hz", type=float, default=300.0)
+    ap.add_argument("--mask-hz", type=float, default=300.0,
+                    help="search center for fit_tick's periodic-tick fit, in Hz. "
+                         "HARDCODED to this artifact's own host's timer-interrupt rate "
+                         "(CONFIG_HZ=300) -- CONFIG_HZ is a per-machine kernel build "
+                         "setting (100/250/300/1000 all common), so on a different "
+                         "machine this default is wrong: check that machine's own "
+                         "CONFIG_HZ or /proc/interrupts' LOC: row and pass it here "
+                         "(see README).")
     ap.add_argument("--mask-frac", type=float, default=0.02)
     a = ap.parse_args()
 
