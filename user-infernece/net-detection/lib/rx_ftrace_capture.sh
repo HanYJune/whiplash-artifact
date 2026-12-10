@@ -1,13 +1,5 @@
 #!/usr/bin/env bash
-# rx_ftrace_capture.sh -- high-resolution per-packet RX arrival ground truth via
-# kernel ftrace, in the SAME CLOCK_MONOTONIC domain net_probe stamps with (so no
-# clock reconciliation: ftrace trace_clock=mono == clock_gettime(CLOCK_MONOTONIC)).
-#
-# Records net:netif_receive_skb (one event per skb handed to the stack) restricted
-# to the probe CPU via tracing_cpumask -- i.e. exactly the packets whose RX softirq
-# runs on, and evicts the TLB of, the probe core. ~1us timestamp precision, far
-# finer than the 50us probe round. Saves & restores trace_clock / cpumask / enable
-# on exit so the system is left untouched.
+# Record RX timestamps on CLOCK_MONOTONIC and restore tracing settings on exit.
 #
 # MUST run as root.  Usage:  sudo ./lib/rx_ftrace_capture.sh IFACE DUR CPU OUT
 set -euo pipefail
@@ -47,8 +39,7 @@ echo 1 > "$T/tracing_on"
 echo "[ftrace] iface=$IFACE cpu=$CPU (mask 0x$MASK) clock=mono dur=${DUR}s -> $OUT" >&2
 # trace_pipe drains live; cap by duration. timeout SIGTERMs cat -> trap restores.
 timeout "$DUR" cat "$T/trace_pipe" > "$OUT" || true
-# OUT may be a FIFO (caller pipes to gzip): re-reading it for a count would block
-# forever (writer is gone), so only count when OUT is a regular file.
+# Skip the final count for FIFO output.
 if [ -p "$OUT" ]; then
     echo "[ftrace] capture ended (OUT is a pipe; event count skipped) -> $OUT" >&2
 else

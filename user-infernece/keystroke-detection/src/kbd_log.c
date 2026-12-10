@@ -1,7 +1,5 @@
 /*
- * kbd_log -- log keyboard events from /dev/input/eventX with CLOCK_MONOTONIC
- * timestamps so they align with the probe CSV (both stamp CLOCK_MONOTONIC;
- * the probe records its origin as mono_start_abs in the CSV header).
+ * Log keyboard events with CLOCK_MONOTONIC timestamps.
  *
  * Output (CSV on stdout):
  *     mono_t,keycode,value

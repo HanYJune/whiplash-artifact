@@ -1,15 +1,6 @@
 #!/usr/bin/env python3
 """
-one_load.py -- the SINGLE-REQUEST stimulus for the high-resolution arrival test:
-load exactly ONE website once in real Chromium (cold-cache incognito context),
-pinned off the probe core, and record the CLOCK_MONOTONIC start/end of the load so
-the analyzer knows the one active window. No concurrency -- just one page active,
-the regime where we ask "does the probe spike exactly when packets land?"
-
-A real page load is one website's natural fetch pattern (HTML, then JS-driven bursts
-of sub-resources separated by parse/idle gaps) -- far more representative than a bare
-curl, and the gaps give clean arrival/idle boundaries to test coincidence against.
-
+Load one page in Chromium and record its start and end times.
 Writes a marker file:  two lines "START <mono>" / "END <mono>" (CLOCK_MONOTONIC s).
 Usage: python3 python/one_load.py --url https://www.bbc.com --core 3 \
             --wait networkidle --mark out/stim_mark_net.txt

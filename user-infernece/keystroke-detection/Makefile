@@ -1,5 +1,4 @@
-# Builds both binaries from src/ into the repo root, so run_keystroke.sh's
-# ./key_stroke_probe and ./kbd_log paths need no adjustment.
+# Build into the experiment directory.
 CC      ?= gcc
 CFLAGS  ?= -O2 -Wall -Wextra -g
 
@@ -11,8 +10,7 @@ key_stroke_probe: src/key_stroke_probe.c
 kbd_log: src/kbd_log.c
 	$(CC) $(CFLAGS) -o $@ $<
 
-# TLBleed-style 2MB eviction-set baseline. Same flags, so the comparison is not
-# a compiler artefact.
+# TLB eviction-set baseline.
 tlb_probe: src/tlb_probe.c
 	$(CC) $(CFLAGS) -o $@ $<
 

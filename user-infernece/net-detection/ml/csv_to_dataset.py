@@ -1,28 +1,7 @@
 #!/usr/bin/env python3
 """
-csv_to_dataset.py -- convert net_probe page-load captures into the prepared .npz
-(x, y, domains) that bf_torch.py consumes. One CSV = one labeled trace.
-
-Layout expected:  ROOT/<domain>/<anything>.csv     (subdir name = class label)
-Each CSV is a net_probe dump with header  t,miss_0[,miss_1..],count_above.
-
-Per arm (select the signal column(s)):
-  --signal lat   : the attack channel -- a METRIC=lat capture (col is still named
-                   miss_<slot> but holds rdtsc
-                   CYCLES, not a 0/1 count). We FIRST convert each round to a 0/1
-                   eviction-spike (val >= floor(p10)+--rel-lo, clipped at
-                   +--rel-hi), THEN decimate. This
-                   is REQUIRED for lat: summing raw cycles is baseline-dominated (the
-                   floor is paid every round, evicted or not) so the eviction signal
-                   vanishes after max-normalize.
-  --signal miss  : a METRIC=miss capture (rdpmc eviction count) -- the validation
-                   oracle, not the attacker channel
-
-The raw ~20kHz trace is decimated to a fixed --length by summing contiguous chunks
-(np.array_split into L parts), making variable-duration page loads uniform length;
-then scaled per --norm (default per-trace max, the Bigger Fish convention; use
---norm none/global to PRESERVE absolute RX-rate magnitude across traces). Output
-x is (N,L) for one channel or (N,L,C) for several; y int labels; domains the names.
+Convert probe CSVs under ROOT/<domain>/ into x, y, and domains arrays.
+Each CSV is one labeled trace. x has shape (N, L) or (N, L, C).
 
 Usage:
   python3 ml/csv_to_dataset.py --root captures/ --signal lat --slot 0 --out wf.npz
@@ -73,28 +52,18 @@ def decimate(sig, L, reduce="sum"):
 
 
 def lat_to_spike(v, rel_lo, rel_hi):
-    """Convert a per-round rdtsc-latency series to a 0/1 eviction-spike series using a
-    per-trace relative floor: spike where the reload is
-    floor(p10)+rel_lo .. floor(p10)+rel_hi cycles -- catching the TLB-miss walk while
-    rejecting interrupt-preemption outliers above the band."""
+    """Convert latency samples to binary flags using a per-trace band."""
     floor = np.percentile(v, 10)
     return ((v >= floor + rel_lo) & (v <= floor + rel_hi)).astype(np.float64)
 
 
 def extract(path, signal, slots, length, skip_s, reduce, rel_lo=8.0, rel_hi=120.0,
             norm="maxabs"):
-    """`slots` is a list of slot indices -> one channel per slot (in order). A single
-    slot yields a 1-D (L,) trace; multiple yield (L, len(slots)).
+    """Return one channel per slot, or a one-dimensional trace for one slot.
 
-    norm controls scale handling (the bins hold per-window eviction COUNTS, i.e. an
-    RX-rate/occupancy proxy):
-      maxabs : per-trace, per-channel /max (Bigger Fish convention) -- keeps timeline
-               SHAPE but DESTROYS absolute rate (two traces of same shape, different
-               peak rate, become identical).
-      none   : raw counts; cross-trace rate magnitude is preserved and the classifier's
-               global train-mean/std standardize handles scaling.
-      global : leave raw here; main() divides by a dataset-wide per-channel max -- same
-               information as `none` (cross-trace scale kept) but bounded to ~[0,1]."""
+    maxabs scales each trace and channel by its own maximum.
+    none keeps raw counts. global defers scaling until the dataset is assembled.
+    """
     cols, arr = load_csv(path)
     t = arr[:, 0]
     if skip_s > 0:
@@ -110,9 +79,7 @@ def extract(path, signal, slots, length, skip_s, reduce, rel_lo=8.0, rel_hi=120.
         for s in slots:
             chans.append(decimate(col(f"miss_{s}"), length, reduce))
     if signal == "lat":
-        # col is named miss_<slot> but holds latency cycles -> threshold to spikes first,
-        # then SUM-decimate (eviction count per bin), regardless of --reduce. One channel
-        # per slot, each thresholded against its OWN per-trace floor.
+        # Threshold latency samples before aggregating them.
         for s in slots:
             spike = lat_to_spike(col(f"miss_{s}"), rel_lo, rel_hi)
             chans.append(decimate(spike, length, "sum"))

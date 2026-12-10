@@ -1,18 +1,5 @@
 #!/bin/bash
-# Pin ONLY the USB keyboard hardirq to the attack core. Every other IRQ is left
-# where it is, so that core keeps its normal background noise.
-#
-# The BH workqueue that runs hid_irq_in -> input_event -> kbd_event is
-# WQ_BH|WQ_HIGHPRI|WQ_PERCPU (kernel/workqueue.c:7913). __queue_work() picks
-# raw_smp_processor_id() and kick_pool() raises HI_SOFTIRQ on the local CPU
-# (workqueue.c:1246), drained by tasklet_hi_action -> workqueue_softirq_action
-# (softirq.c:957). So pinning the hardirq pins the whole chain. There is no
-# separate softirq affinity knob.
-#
-# This is a REQUIREMENT of the channel, not a noise-reduction step: the probe can
-# only observe kernel work that runs in its own PCID context, so if the keyboard
-# BH runs on another core the probe sees nothing. No core isolation is used --
-# the core keeps its scheduler tick and every other interrupt source.
+# Set CPU affinity for the USB keyboard IRQ.
 #
 # Usage:  sudo ./lib/pin_kbd_core.sh [--core N]
 #         sudo ./lib/pin_kbd_core.sh verify

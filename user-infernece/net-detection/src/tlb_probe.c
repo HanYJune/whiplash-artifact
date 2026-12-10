@@ -1,24 +1,5 @@
 /*
- * tlb_probe.c -- naive userspace TLB eviction-set probe (TLBleed style), the
- * head-to-head baseline for the page-size-predictor channel (net_probe) at
- * detecting RX packet arrival.
- *
- * Per kernel target, mmap one user 2MB hugepage per way, all sharing the
- * target's set. Each round: prime the evset -> wait a gap -> re-walk it. If the
- * kernel touched a colliding 2MB page during the gap it displaced one of ours
- * and the re-walk pays for it.
- *
- * Geometry used below (measured, cpu 5 / Lion Cove):
- *   L1 dTLB-2M    8 sets x 4 ways, index VA[24:22]
- *   L2 sTLB-2M  128 sets x 8 ways, index VA[27:21]      (VA[24:22] is a subset)
- *
- * Latency is in TSC TICKS, not core cycles, and carries a large per-slot
- * constant -- threshold each slot against its OWN floor.
- *
- * CSV output matches net_probe (mono_start_abs / slots /
- * t,miss_i..,count_above) so the same analyzers (plot_keydrown_rx.py,
- * csv_to_dataset.py) read both. CLOCK_MONOTONIC is stamped tight
- * against the TSC origin so t aligns with the ftrace arrival trace.
+ * TLB eviction-set baseline. Latencies are in TSC ticks.
  *
  * Usage:  [EVSET=stlb|l1] [METRIC=lat|miss|l1] [WAYS=n] ./tlb_probe [cpu]
  *                    [threshold] [nic_irq] [gap_ms] [targets] [duration_s]
@@ -43,16 +24,7 @@
 #include <unistd.h>
 #include <x86intrin.h>
 
-/* ---------------------------------------------------------------- *
- * Eviction-set geometry, selected by env EVSET.
- *   stlb (default): 8 pages/slot, 256MB apart -- exactly fills an sTLB-2M set.
- *   l1:             4 pages/slot,  32MB apart -- fills an L1 dTLB-2M set and
- *                   scatters over 4 sTLB sets, so it never stresses the sTLB.
- * Because VA[24:22] is a subset of VA[27:21], a stlb slot's pages also share
- * one L1 set: at WAYS=n that is n pages in 4 ways => n-4 L1 misses per round at
- * idle. METRIC=l1 reads exactly that, which is the ground truth the event
- * encodings below are validated against.
- * ---------------------------------------------------------------- */
+/* Eviction-set geometry. */
 #define MAX_WAYS 8
 #define HUGEPAGE_2MB (2UL << 20)
 
@@ -71,8 +43,6 @@ struct tlb_geometry {
 /* Set once from EVSET before any set index is computed, then read-only. */
 static struct tlb_geometry g_geom = GEOM_STLB_2M;
 
-/* Distance between two VAs with the same set index: (mask+1) << shift, i.e.
- * 128<<21 = 256MB for the sTLB, 8<<22 = 32MB for the L1. */
 static inline uintptr_t set_period(void) {
   return ((uintptr_t)g_geom.mask + 1) << g_geom.shift;
 }
@@ -95,18 +65,7 @@ static inline unsigned set_of(uintptr_t va) {
 #define MAP_FIXED_NOREPLACE 0x100000 /* Linux 4.17+: fail, don't clobber */
 #endif
 
-/* ---------------------------------------------------------------- *
- * Lion Cove cpu_core PMU events, counted in user mode via rdpmc.
- *
- * An L1 dTLB-2M eviction resolves as either STLB_HIT (still in the second
- * level) or WALK (not), so STLB_HIT + WALK counts every L1 eviction while WALK
- * alone counts only what left both levels.
- *
- * ENCODINGS ARE ASYMMETRIC ON PURPOSE -- do not "tidy" them. EV_WALK must carry
- * NO extended-umask bits (config 40-41); setting them inflates the count ~4x.
- * EV_STLB_HIT must KEEP them. Verify any change by checking that METRIC=l1
- * reads exactly WAYS-4 at idle for every WAYS.
- * ---------------------------------------------------------------- */
+/* Lion Cove PMU event encodings. */
 #define EV_WALK 0x000000000e12ULL    /* dtlb_load_misses.walk_completed */
 #define EV_STLB_HIT 0x30000002012ULL /* dtlb_load_misses.stlb_hit */
 
@@ -268,8 +227,7 @@ static int read_targets(const char *path, struct slot *slots, int max) {
   return n;
 }
 
-/* Two slots on one set put 2*ways pages in a ways-way set: they evict each
- * other and both saturate. Hardware limit, not a measurement artifact. */
+/* Warn when two slots share a set. */
 static void warn_on_shared_sets(const struct slot *slots, int n) {
   for (int i = 0; i < n; i++)
     for (int j = i + 1; j < n; j++)
@@ -281,14 +239,7 @@ static void warn_on_shared_sets(const struct slot *slots, int n) {
                 g_geom.index_bits, g_geom.index_bits);
 }
 
-/* ---------------------------------------------------------------- *
- * Eviction sets
- *
- * Each slot gets g_geom.ways hugepages whose VAs all carry the target's set
- * index. Candidate VAs sit set_period() apart, which preserves it, so we
- * walk the ladder until enough of them map. A slot's window is sized to hold
- * every candidate it might try, so one slot can never land on another's VA.
- * ---------------------------------------------------------------- */
+/* Eviction sets. */
 static int map_evsets(struct slot *slots, int n) {
   const uintptr_t base = 0x100000000UL; /* 4GB, clear of the heap */
   const uintptr_t period = set_period();
@@ -305,8 +256,7 @@ static int map_evsets(struct slot *slots, int n) {
       if (set_of(va) != slots[s].set)
         continue;
 
-      /* MAP_FIXED_NOREPLACE: fail and retry the next candidate rather than
-       * silently clobbering whatever already lives at this hard-coded VA. */
+      /* Preserve existing mappings. */
       void *p = mmap((void *)va, HUGEPAGE_2MB, PROT_READ | PROT_WRITE,
                      MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE |
                          MAP_HUGETLB | MAP_HUGE_2MB,
@@ -383,16 +333,7 @@ static int run_probe(const struct config *cfg, const struct slot *slots, int n,
     for (int s = 0; s < n; s++)
       touch_evset(&slots[s]);
 
-    /* Exposure window opens once every evset is primed. Stamp HERE, not after
-     * the gap: net_probe stamps events[].tsc = prime_tsc, so a sample means
-     * "[t, t+gap]" in both arms and the same t can be compared against the same
-     * ftrace arrival. Stamping after the gap would make this arm's sample mean
-     * "[t-gap, t]" -- one gap of offset against the predictor, in the opposite
-     * direction, which does not fail loudly: it just shifts the baseline's
-     * spikes one bin late at the default 50us binning.
-     * The gap is measured from prime_tsc rather than from `now` so the prime
-     * cost is not charged against it, again matching net_probe, which
-     * busy-waits a full gap after priming. */
+    /* Timestamp each round at the start of the gap. */
     uint64_t prime_tsc = rdtsc_fenced();
     uint64_t until = prime_tsc + gap_cycles;
     while (rdtsc_fenced() < until) {
@@ -438,8 +379,7 @@ static const char *metric_csv_name(enum metric m) {
   }
 }
 
-/* What this run actually observes, recorded in the CSV so a capture cannot be
- * mislabelled later. */
+/* Label the metric in the CSV. */
 static const char *detector_label(enum metric m) {
   if (m == METRIC_LATENCY)
     return "L1-dTLB-2M-eviction selectivity=VA[24:22]/8sets";
@@ -450,9 +390,7 @@ static const char *detector_label(enum metric m) {
   return "sTLB-2M-eviction selectivity=VA[27:21]/128sets";
 }
 
-/* Columns are named miss_%d (not lat_%d) to match net_probe's header, so the
- * same analyzers parse both channels. A column holds whatever METRIC selected
- * -- the same overloading net_probe has. */
+/* Keep the miss_* column names for CSV compatibility. */
 static void write_csv(const struct config *cfg, const struct slot *slots, int n,
                       const struct sample *samples, int rounds,
                       double mono_start) {
@@ -491,11 +429,6 @@ static void select_geometry(const char *env) {
   const struct tlb_geometry stlb = GEOM_STLB_2M, l1 = GEOM_DTLB_2M;
   g_geom = (env && !strcmp(env, "l1")) ? l1 : stlb;
 
-  /* WAYS=n overrides the way count. It must match METRIC (see the file header):
-   * n=8 fills the sTLB set, required for METRIC=miss|l1; n=4 fits both levels
-   * with a zero floor, the operating point for METRIC=lat. MAX_WAYS caps it at
-   * the real associativity -- raise it only to over-fill deliberately, which is
-   * a validation move, not a measurement one. */
   const char *w = getenv("WAYS");
   if (w && *w) { /* an exported-but-empty WAYS means "unset", not 0 */
     int n = atoi(w);
@@ -573,8 +506,7 @@ int main(int argc, char *argv[]) {
 
   double ghz = measure_tsc_ghz();
 
-  /* Stamp CLOCK_MONOTONIC tight against the TSC origin -- no I/O in between --
-   * so sample t values align with the ftrace arrival trace. */
+  /* Align the monotonic clock with the TSC origin. */
   struct timespec ts0;
   clock_gettime(CLOCK_MONOTONIC, &ts0);
   uint64_t t_start = rdtsc_fenced();

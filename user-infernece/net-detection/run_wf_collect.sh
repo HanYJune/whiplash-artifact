@@ -4,15 +4,10 @@
 # Captures ONE net_probe predictor trace per (URL x repeat) into
 #   captures/<domain>/<domain>__<rep>.csv     (the layout ml/csv_to_dataset.py reads).
 #
-# NO ftrace, NO ground truth -> the collection loop is fully UNPRIVILEGED, so a
-# multi-hour run can NEVER block on a sudo password prompt. All privileged work is
-# ONE-TIME-PER-BOOT and must be done up front (you, interactively):
+# Complete privileged setup once per boot before collecting traces:
 #     sudo ./lib/setup_core5_net.sh 5            # steer RX softirq -> probe core
 #     sudo ./lib/resolve_syms.sh                 # KASLR slide -> out/resolved.tsv
 #     sudo sysctl -w vm.nr_hugepages=128         # tlb_probe only (see check 3)
-# This script does a FAIL-FAST precondition check for all three (unprivileged reads
-# only) and refuses to start -- printing the exact sudo line to run -- rather than
-# discovering a misconfig hours into an unattended run.
 #
 # Usage:  ./run_wf_collect.sh [CORE] [REPEATS]
 # Env: URLS(wf_urls.txt) BCORE(3) WINDOW(15) GAP(0.05) METRIC(lat|miss; l1 is
@@ -20,8 +15,6 @@
 #      SYMS(clean triple) IFACE(enp129s0) OUTDIR(captures) WAIT(networkidle)
 #      PROBE(./net_probe|./tlb_probe)  and, for tlb_probe only:
 #      EVSET(stlb|l1) WAYS(1..8)
-# These reach the probe because wf_collect.py passes os.environ through to it, but they
-# are exported here so they also appear in the log and in the precondition checks.
 set -euo pipefail
 cd "$(dirname "$0")"
 source lib/resolve_lib.sh
@@ -38,20 +31,11 @@ IFACE="${IFACE:-enp129s0}"
 OUTDIR="${OUTDIR:-captures}"
 WAIT="${WAIT:-networkidle}"
 PROBE="${PROBE:-./net_probe}" # ./net_probe (predictor) or ./tlb_probe (naive TLBleed arm)
-# Python launcher. Point PY at the interpreter/venv holding the requirements.txt
-# deps if the default is not it:  PY=".venv/bin/python" ./run_wf_collect.sh 5 120
+# Set PY to the Python interpreter with the required dependencies.
 PY="${PY:-python3}"
-# tlb_probe geometry knobs; exported so the probe (spawned by wf_collect.py) sees them.
 export EVSET="${EVSET:-stlb}"
-# Export WAYS only when actually set: an exported empty value is still present
-# in the environment, and the probe would have to special-case "" to mean unset.
 [ -n "${WAYS:-}" ] && export WAYS || true
-# 2MB hugepages consumed per slot. A probe maps a hugepage only where the USER side
-# is 2MB: net_probe probes the opposite size, so a 2MB target costs 0 and only a 4KB
-# target costs 1; tlb_probe always builds a 2MB evset, one page per way, and the way
-# count differs by evset (stlb 8 -- 128 sets x 8, and 8 pages exactly fill the set;
-# l1 4). WAYS=n overrides the tlb_probe count. Get this wrong and check 3 passes
-# while the probe later fails to map its evset.
+# Hugepage requirement per slot.
 case "$PROBE" in
 *tlb_probe*)
     case "$EVSET" in l1) _w="${WAYS:-4}" ;; *) _w="${WAYS:-8}" ;; esac
@@ -130,9 +114,6 @@ done
     "sudo ./lib/setup_core5_net.sh $CORE $IFACE"
 
 # ---- precondition 3: enough FREE 2MB hugepages for the probe's slots ----
-# tlb_probe: one 2MB evset per 2MB target, PPS pages each. net_probe: the user side
-# is the OPPOSITE size, so only a 4KB target maps a hugepage -- with the default
-# 2MB slots the requirement is zero and this check is a no-op.
 case "$PROBE" in
 *tlb_probe*) NEED=$((N2MB * PPS)); WHY="$N2MB 2MB slots x $PPS ways" ;;
 *) NEED=$((N4KB * PPS)); WHY="$N4KB 4KB slots x $PPS (2MB targets need none)" ;;
@@ -167,8 +148,7 @@ DROWS="$(grep -cE '^[0-9]' "$DRY" || true)"
     tail -n 20 "$DRYE" >&2
     die "dry probe emitted 0 data rows" "inspect $PROBE stderr above"
 }
-# a tlb_probe evset collision (slots sharing VA[24:22]) only WARNs -- it still emits rows but
-# they saturate. Fail here rather than collect thousands of useless traces.
+# Reject a dry run with slot collision warnings.
 if grep -q '^\[WARN\]' "$DRYE"; then
     grep '^\[WARN\]' "$DRYE" >&2
     die "probe reported an evset collision (saturated slots)" \
@@ -180,10 +160,7 @@ case "$PROBE" in *tlb_probe*)
     sed -n 's/^# evset=/   /p' "$DRY" >&2
     ;;
 esac
-# A lat capture stores rdtsc cycles in columns still named miss_<slot>, and its floor is
-# per-slot and geometry-dependent (net_probe ~36cyc, tlb stlb 8-way ~97cyc). The dataset
-# builder must therefore be told: ml/csv_to_dataset.py --signal lat --rel-lo N. Print the
-# floors now so N is chosen from data instead of guessed months later.
+# Report the latency distribution from the dry run.
 if [ "$METRIC" = "lat" ]; then
     echo "   METRIC=lat: columns are named miss_<slot> but hold CYCLES. Build with" >&2
     echo "     ml/csv_to_dataset.py --signal lat --rel-lo <N> --rel-hi <M>" >&2

@@ -1,24 +1,11 @@
 #!/usr/bin/env bash
-# resolve_syms.sh -- ONE-TIME (per boot) privileged resolve of kernel symbols to
-# (address, page-size), cached to out/resolved.tsv so the measurement scripts can
-# run UNPRIVILEGED afterward.
-#
-# Root is needed ONLY here, for two reasons:
-#   1. /proc/kallsyms hides addresses from non-root (CAP_SYSLOG) even at
-#      kptr_restrict=0.
-#   2. pgsize.ko (lookup_address) needs insmod to report the true page size
-#      (2MB image globals vs 4KB), which varies per symbol.
-# Addresses move every boot (KASLR), so the cache is tagged with boot_id and must
-# be regenerated each boot; page size is boot-invariant but re-checked anyway.
+# Refresh out/resolved.tsv once per boot.
 #
 # Usage: sudo ./lib/resolve_syms.sh [sym1 sym2 ...]
 #   default list = the keystroke-path slots run_keystroke.sh probes. Pass symbols
 #   on argv to resolve others.
 #
-# Only exact kallsyms names resolve. gcc gives function-local statics a .N
-# discriminator (input_timer_state.4), and a base name can collide with a
-# different translation unit's -- so a symbol not in the default list must be
-# passed by the name /proc/kallsyms actually shows.
+# Use exact symbol names from /proc/kallsyms.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 OUT="out/resolved.tsv"

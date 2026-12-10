@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""Visualize per-domain RX-eviction timelines from a prepared npz (csv_to_dataset output),
-one row per domain, mean only. Reads x,(N,L,C) y,domains -- no CSV re-extraction (fast).
+"""Plot mean RX timelines by domain from a prepared NPZ dataset.
 
 Usage:
   python3 ml/viz_domains.py lat.npz google.com bbc.com naver.com

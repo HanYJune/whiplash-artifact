@@ -1,31 +1,6 @@
 #!/usr/bin/env python3
 """
-bf_torch.py -- PyTorch port of the Bigger Fish (Cook et al.) CNN-LSTM website-
-fingerprinting classifier, used here as the classifier for both channel arms
-(net_probe predictor / tlb_probe TLBleed-style baseline). Same architecture and
-eval protocol for both, so the comparison is apples-to-apples; only the input
-trace produced by csv_to_dataset.py differs.
-
-Architecture:
-  cnn_lstm  (trace length >= 2000):
-    Conv1D(256,k16,s3,relu,VALID) -> MaxPool1D(4,SAME)
-    Conv1D(256,k8 ,s3,relu,SAME ) -> MaxPool1D(4,SAME)
-    LSTM(32, return_sequences=True) -> Flatten -> Dropout(0.7) -> Dense(C,softmax)
-  small_cnn_lstm (length < 2000): drops the 2nd Conv+Pool, first conv kernel=32.
-  Adam(3e-4), categorical cross-entropy, 100 epochs, EarlyStopping(patience=2,
-  restore_best), validation_split=0.1 (last 10% of train, unshuffled).
-Eval: StratifiedShuffleSplit(n_splits=10, test_size=0.1, random_state=666), per
-  split standardize X by TRAIN scalar mean/std, report top-1/top-5 mean +/- std.
-
-Keras->Torch fidelity notes:
-  - Conv1D is channels-last in Keras; we feed Conv1d as (B,C,L) via permute.
-  - Keras padding='same' with stride>1 pads asymmetrically (PyTorch 'same' only
-    supports stride 1) -> _same_pad() replicates Keras exactly (conv pads 0,
-    maxpool pads -inf so padding can't win the max).
-  - Keras LSTM default recurrent_activation='sigmoid' == torch nn.LSTM gates.
-  - Glorot(conv/linear/lstm-ih) + orthogonal(lstm-hh) init to match Keras defaults.
-  - categorical_crossentropy(softmax,one-hot) == CrossEntropyLoss(logits,index).
-
+PyTorch port of the Bigger Fish (Cook et al.) CNN-LSTM classifier.
 Data:
   --data may be (a) a prepared .npz with arrays x,y,domains (e.g. from
   csv_to_dataset.py; x already per-trace max-normalized, shape (N,L) or (N,L,C)),
@@ -164,8 +139,7 @@ def get_data(path):
 
 # --------------------------- train / eval -----------------------------------
 def _forward_logits(model, X, device, batch=64):
-    """Mini-batched forward -> logits on `device` (no grad). Whole-set eval forwards OOM
-    at long trace length; chunk them. X: tensor or ndarray."""
+    """Return logits in batches with gradients disabled."""
     outs = []
     for i in range(0, len(X), batch):
         xb = X[i:i + batch]
@@ -239,8 +213,7 @@ def classify(X, y, n_validation=10, epochs=100, batch=32, lr=3e-4, patience=2,
     best = None                                  # best-top1 split's model + preprocessing
     for si, (tr, te) in enumerate(list(skf.split(X, y))[:n_validation]):
         Xtr, Xte = X[tr].astype(np.float64), X[te].astype(np.float64)
-        # PER-CHANNEL standardize (Keras-parity scalar dropped): essential once
-        # channels have heterogeneous scales.
+        # Standardize each channel using training data.
         mean = Xtr.mean(axis=(0, 1), keepdims=True)
         std = Xtr.std(axis=(0, 1), keepdims=True)
         Xtr = (Xtr - mean) / (std + 1e-6)
@@ -267,11 +240,7 @@ def classify(X, y, n_validation=10, epochs=100, batch=32, lr=3e-4, patience=2,
 
 
 def report_per_class(trues, probs, domains, nc, top_n=15):
-    """Pool every fold's held-out predictions and break the error down by class:
-    a per-class top-1 table (worst-first, the classes actually costing accuracy) and
-    a confusion matrix. Pooling across folds gives each class ~n_validation*test_size
-    samples, enough to read confusion *structure* (which pairs collide) -- the thing the
-    aggregate top1/top5 hides."""
+    """Report per-class accuracy and confusion across validation splits."""
     yt = np.concatenate(trues)
     yp = np.concatenate([p.argmax(1) for p in probs])
     labels = list(range(nc))

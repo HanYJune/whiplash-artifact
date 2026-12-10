@@ -1,21 +1,10 @@
 #!/usr/bin/env bash
-# setup_core5_net.sh -- steer a NIC's RX softirq onto the attacker core, so that
-# inline RX processing runs in the attacker's PCID context (the only kernel work
-# the predictor can observe). Run as root, once per boot.
-#
-# This is a REQUIREMENT of the channel, not a noise-reduction step: no core
-# isolation is used or expected, and the core stays shared with the scheduler
-# and other interrupt sources.
-#
+# Set RX CPU affinity once per boot.
 # Usage:
 #   sudo ./lib/setup_core5_net.sh [CORE] [IFACE]
 #     CORE  : attacker core (default 5)
 #     IFACE : interface to steer (default: the default-route iface)
 #
-# Pins the iface's RX IRQ(s) to CORE, forces RPS to CORE, and disables RFS (so it
-# can't re-steer flows to the browser's core). Prints the resulting affinities. To
-# confirm steering works, generate traffic and watch the IRQ counter climb on CORE
-# in /proc/interrupts.
 set -euo pipefail
 
 CORE="${1:-5}"

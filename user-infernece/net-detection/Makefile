@@ -1,5 +1,4 @@
-# Builds both probes from src/ into the repo root, so the runner scripts'
-# ./net_probe and ./tlb_probe paths need no adjustment.
+# Build into the experiment directory.
 CC      ?= gcc
 CFLAGS  ?= -O2 -Wall -Wextra -g
 LDLIBS  ?= -lrt

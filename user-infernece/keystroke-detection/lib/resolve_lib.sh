@@ -1,6 +1,4 @@
-# resolve_lib.sh -- sourced by the run_* measurement scripts. Reads the cache
-# built by resolve_syms.sh (out/resolved.tsv) so measurements need NO root.
-# Verifies the cache matches the current boot, since KASLR moves addresses.
+# Read the symbol cache for the current boot.
 #
 #   source lib/resolve_lib.sh
 #   read -r ADDR SIZE <<<"$(sym_lookup kbd)" || exit 1

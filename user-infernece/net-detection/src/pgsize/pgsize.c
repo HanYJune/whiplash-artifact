@@ -1,14 +1,10 @@
 // pgsize.c -- report the page-table mapping level (4K/2M/1G) for a kernel VA.
 // Uses lookup_address(), the kernel's own page-table walker (EXPORT_SYMBOL_GPL).
 // Resolve the symbol VA in userspace (/proc/kallsyms) and pass it as addr=.
-//
 //   make
 //   ADDR=$(sudo awk '$3=="net_hotdata"{print "0x"$1}' /proc/kallsyms)
 //   sudo insmod pgsize.ko addr=$ADDR ; dmesg | tail -1 ; sudo rmmod pgsize
 //
-// The symbol VA (0xffffffff8...) is the kernel-IMAGE mapping the RX softirq
-// actually touches -- that's the page size your probe must match, not the
-// direct-map alias of the same physical frame.
 #include <linux/module.h>
 #include <linux/kernel.h>
 #include <linux/mm.h>

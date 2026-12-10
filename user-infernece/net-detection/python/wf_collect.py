@@ -1,30 +1,7 @@
 #!/usr/bin/env python3
 """
-wf_collect.py -- unattended WF data collector. For each URL x repeat it captures ONE
-per-load net_probe trace (the predictor channel) into
-
-    OUTDIR/<domain>/<domain>__<rep>.csv
-
-which is exactly the layout ml/csv_to_dataset.py consumes (subdir = class label,
-each CSV = one labeled trace). NO ftrace, NO ground truth: this is the attacker
-signal alone, so the whole run is UNPRIVILEGED -- nothing here can block on a sudo
-prompt during the long (~tens of hours) collection. The one-time privileged setup
-(IRQ steering, KASLR resolve, and hugepages for tlb_probe only) is done up front and
-checked by the run_wf_collect.sh wrapper before this is ever launched.
-
-Per load (one net_probe per CSV is REQUIRED -- net_probe's event buffer caps a single
-run at ~7 min @20kHz, far under the total run, and per-load files give clean per-trace
-labels for free):
-  1. launch a fresh cold-cache Chromium (off the probe core),
-  2. start net_probe (writes CSV -> .part), let it warm,
-  3. goto(url) and hold the page open for the full --window (late ads/lazy traffic),
-  4. close browser, wait for net_probe to exit on its own --duration,
-  5. validate the CSV, then atomically rename .part -> final.
-
-RESUMABLE: a complete final CSV is skipped, so a crashed run continues where it left
-off. Sites are round-robined (A,B,C,A,B,C,...) so any slow drift in link/background
-traffic is shared across classes instead of biasing one.
-
+Collect one trace per URL and repeat under OUTDIR/<domain>/<domain>__<rep>.csv.
+Completed traces are skipped on resume.
 Usage (normally invoked by run_wf_collect.sh):
   python3 python/wf_collect.py --urls wf_urls.txt --targets out/targets_collect.txt \
       --probe ./net_probe --core 5 --bcore 3 --repeats 100 --window 15 --gap 0.05 \
@@ -56,8 +33,7 @@ def read_urls(path):
 
 
 def csv_complete(path):
-    """True if `path` looks like a finished net_probe dump: has the 't,' header and
-    at least one data row (data rows start with a digit; comments start with '#')."""
+    """Check for a trace header and at least one data row."""
     try:
         if os.path.getsize(path) < 16:
             return False
@@ -81,8 +57,7 @@ def probe_cmd(probe, core, gap, targets, dur):
 
 
 async def capture_one(p, url, csv_path, args):
-    """Capture one cold-cache load into csv_path (atomic via .part). Returns True on a
-    validated CSV. net_probe runs concurrently, aligned to roughly the goto instant."""
+    """Capture one page load and publish the CSV after validation."""
     part = csv_path + ".part"
     errf = csv_path + ".stderr"
     dur = args.window + args.margin

@@ -1,32 +1,12 @@
 #!/usr/bin/env python3
-# KeyDrown Fig.4-style plot for RX event tracing with net_probe.
-#   y = number of simultaneously-active slots ("active sets"), binned + widened
-#   x = time (s) relative to net_probe's mono_start_abs
-#   yellow vertical bands = GROUND TRUTH RX bursts (ftrace netif_receive_skb clusters),
-#                           labelled with the packet count in the burst
-#   optional grey shade = the page-load window (--shade-load, from the mark file)
-#
-# Window: with --auto-window-ms N the N-ms window is PICKED from the capture rather
-# than given. Individual arrivals are invisible at full-capture scale, and a fixed
-# --tmin does not survive a re-capture (arrival timing shifts every run), so the
-# pick is deterministic and reproducible from the trace itself.
-#
-# Inputs are exactly what run_hr_arrival.sh already writes:
-#   probe csv : out/hr_net_probe.csv   (header carries mono_start_abs + slot names)
-#   pkt trace : out/pkt_trace_net.txt  (ftrace, trace_clock=mono -> same clock)
-#   mark      : out/stim_mark_net.txt  (optional)
+# Plot active probe slots and RX arrival bands on a shared time axis.
+# Inputs come from run_hr_arrival.sh. The page-load marker file is optional.
 #
 # Usage:
 #   python3 plot_keydrown_rx.py out/hr_net_probe.csv out/pkt_trace_net.txt \
 #       --mark out/stim_mark_net.txt --metric lat --out out/keydrown_rx.png
 #
-# Metric note: net_probe's CSV columns are named miss_* even when METRIC=lat, so the
-# spike model comes from --metric, not from the column name.
-#   lat  : spike = rdtsc in [floor(p10)+rel_lo, floor+rel_hi]  (PER-SLOT floor; slot
-#          floors differ by ~5cyc, so a single global threshold does not work here)
-#   miss : spike = DTLB miss-count >= 1  (rdpmc validation oracle, not the channel)
-# Reading a lat capture as --metric miss reports every round as a spike (100%), so
-# the metric must match how the capture was taken.
+# Set --metric to match the capture. CSV columns are named miss_* in both modes.
 import argparse, re, sys
 import numpy as np
 import matplotlib
@@ -189,10 +169,10 @@ s_mark, e_mark = load_mark(a.mark)
 
 
 def pick_window(arr, span, gap, min_sep, min_events, lo, hi, step=None):
-    """Deterministic zoom window: of every `span`-wide window in [lo,hi], keep those
-    whose arrivals cluster (at `gap`) into >= min_events events spaced >= min_sep
-    apart, and return the start of the best one (most events, then most packets,
-    then earliest). None if nothing qualifies."""
+    """Return the qualifying window with the most events, or None.
+
+    Break ties by packet count, then by earliest start.
+    """
     if step is None:
         step = span / 30.0
     best = None
@@ -234,8 +214,7 @@ if a.auto_window_ms > 0 and a.tmin == 0.0 and a.tmax <= 0:
 dur = t[-1] if a.tmax <= 0 else a.tmax
 t0 = a.tmin
 
-# Display-time transform. Applied at DRAW time only: tc/arr_rel/bands stay in absolute
-# seconds so the analysis above and the printed summary are untouched by --t-unit.
+# Convert time for display only.
 _off = t0 if a.t_origin else 0.0
 _scale = {"s": 1.0, "ms": 1e3, "us": 1e6}[a.t_unit]
 X = lambda v: (np.asarray(v, dtype=float) - _off) * _scale
@@ -244,7 +223,7 @@ _ulab = {"s": "s", "ms": "ms", "us": "\u00b5s"}[a.t_unit]
 # ---- bin -> MAX simultaneously-active slots per bin, then widen (height preserved) ----
 sel = (t >= t0) & (t <= dur)
 if a.bin <= 0:
-    # EVENT GRANULARITY: no bins. one sample per probe round, as measured.
+    # Use one sample per probe round.
     tc, active = t[sel], ca[sel].astype(float)
     edges = np.append(t[sel], dur)          # only used by the --rate overlay
 else:
@@ -278,9 +257,7 @@ for b0, b1, n in (bands if a.bin > 0 else []):          # ground-truth RX bursts
     if a.label_min and n >= a.label_min:
         ax.text(X(c), nslot + 0.45, str(n), ha="center", va="center",
                 fontsize=12, fontweight="bold", color="red")
-# steps-post in BOTH modes: a bin's value holds for the whole bin, and a probe round's
-# value holds until the next round -- drawing either as a point-to-point line invents
-# intermediate values the probe never measured (and turns 1-bin spikes into triangles).
+# Hold each plotted value until the next sample or bin.
 ax.plot(X(tc), active, color="#1f4e9c", lw=0.9, zorder=2, drawstyle="steps-post",
         marker="." if a.bin <= 0 else "None", ms=2.5)
 if a.rate:
