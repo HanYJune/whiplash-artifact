@@ -1,4 +1,4 @@
-# kaslr-break — KASLR 파괴 harness
+# kaslr-break — KASLR-break harness
 CC     = gcc
 CFLAGS = -O2 -Wall
 all: harness

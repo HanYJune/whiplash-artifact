@@ -10,10 +10,12 @@ RG=${RG:-20}      # reps for combos involving 1GB (huge/slow -> fewer)
 core=${CORE:-5}; b="timeout 20 ${BIN:-./bitflip3}"
 declare -A NM=( [0]=4KB [1]=2MB [2]=1GB )
 OUT="${OUT:-.}"; mkdir -p "$OUT"
+# free 1GB hugepages: combos needing more than this are skipped up front (else bitflip3 SIGBUSes)
+HAVE1G=$(cat /sys/kernel/mm/hugepages/hugepages-1048576kB/free_hugepages 2>/dev/null || echo 0)
 
 # Check C-states (warning only) — if not disabled, run prep_env.sh first
 if [[ "$(cat /sys/devices/system/cpu/cpu$core/cpuidle/state1/disable 2>/dev/null)" != "1" ]]; then
-  echo "⚠ C-states not disabled — run 'sudo bash prep_env.sh' first, then retry"; exit 1; fi
+  echo "WARN: C-states not disabled — run 'sudo bash prep_env.sh' first, then retry"; exit 1; fi
 
 RAW="$OUT/raw"; mkdir -p "$RAW"
 echo "warmup..."; for i in $(seq 500); do $b $core 33 1 0 0 >/dev/null 2>&1; done
@@ -24,6 +26,12 @@ for asz in 0 1 2; do for bsz in 0 1 2; do
   # combos involving 1GB use R=RG (fewer), the rest use R
   if [ "$asz" -eq 2 ] || [ "$bsz" -eq 2 ]; then rr=$RG; else rr=$R; fi
   log="$OUT/${combo}_cstate.log"
+  # skip 1GB combos cleanly when not enough 1GB hugepages are reserved (avoids SIGBUS spam)
+  need1g=$(( (asz==2) + (bsz==2) ))
+  if [ "$need1g" -gt 0 ] && [ "${HAVE1G:-0}" -lt "$need1g" ]; then
+    echo "# A=${NM[$asz]} B=${NM[$bsz]} SKIP: needs $need1g x 1GB hugepage, only $HAVE1G free (boot cmdline: hugepagesz=1G hugepages=4)" > "$log"
+    echo "  skip $combo (no 1GB hugepage)"; continue
+  fi
   echo "# A=${NM[$asz]} B=${NM[$bsz]} touch_4x SafeSide R=$rr Cstate=OFF" > "$log"
   echo "# bit min   (raw/ has samples)" >> "$log"
   for bit in $(seq 12 46); do

@@ -25,10 +25,11 @@ def parse(a, b):
         if len(t) < 2 or not t[0].isdigit():
             continue
         try:
-            bits.append(int(t[0]))
-            mn.append(float(t[1]))          # col2 = min
+            bi, v = int(t[0]), float(t[1])  # col2 = min; skip rows like "12 SKIP"
         except ValueError:
-            pass
+            continue
+        bits.append(bi)                     # append both only after both parse,
+        mn.append(v)                        # so bits/mn stay the same length
     return bits, mn
 
 for a in SIZES:

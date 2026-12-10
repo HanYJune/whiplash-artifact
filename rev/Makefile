@@ -1,9 +1,16 @@
 # rev — TLB way-predictor reverse-engineering (bit-flip sweep)
 CC     = gcc
 CFLAGS = -O2 -Wall
-all: bitflip3
-bitflip3: bitflip3.c
+
+SRCS = $(wildcard *.c)
+BINS = $(SRCS:.c=)
+
+all: $(BINS)
+
+%: %.c
 	$(CC) $(CFLAGS) -o $@ $<
+
 clean:
-	rm -f bitflip3
+	rm -f $(BINS)
+
 .PHONY: all clean
